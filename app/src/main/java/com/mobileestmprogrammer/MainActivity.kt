@@ -21,12 +21,25 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.mobileestmprogrammer.stlinkcore.ProbeDescriptor
 import com.mobileestmprogrammer.stlinkcore.StlinkProbeClient
+import com.mobileestmprogrammer.stlinkcore.StlinkVersion
+import com.mobileestmprogrammer.stlinkcore.Stm32DebugId
+import com.mobileestmprogrammer.stlinkcore.Stm32FlashProfiles
+import com.mobileestmprogrammer.stlinkcore.TargetFlashInfo
+import com.mobileestmprogrammer.stlinkcore.toHex
 
 class MainActivity : Activity() {
     private lateinit var discovery: StlinkUsbDiscovery
     private lateinit var logView: TextView
+    private lateinit var statusView: TextView
+    private val actionButtons = mutableListOf<Button>()
     private var lastCandidate: UsbProbeCandidate? = null
     private var transport: AndroidUsbStlinkTransport? = null
+
+    @Volatile private var busy: Boolean = false
+    private var connectedClient: StlinkProbeClient? = null
+    private var connectedVersion: StlinkVersion? = null
+    private var connectedDebugId: Stm32DebugId? = null
+    private var targetFlashInfo: TargetFlashInfo? = null
 
     private val usbPermissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -74,18 +87,29 @@ class MainActivity : Activity() {
         }
         root.addView(title)
 
-        root.addView(Button(this).apply {
-            text = "Scan ST-LINK"
-            setOnClickListener { scanProbes() }
-        })
+        statusView = TextView(this).apply {
+            textSize = 14f
+            setPadding(0, 8, 0, 16)
+            setTextIsSelectable(true)
+        }
+        root.addView(statusView)
 
-        root.addView(Button(this).apply {
-            text = "Request Permission / Open First Probe"
-            setOnClickListener { requestOrOpenFirstProbe() }
-        })
+        // Connection controls.
+        root.addView(buttonRow(
+            simpleButton("Scan") { scanProbes() },
+            simpleButton("Connect") { requestOrOpenFirstProbe() },
+            simpleButton("Clear Log") { logView.text = "" },
+        ))
+
+        // Target action controls (enabled once a target is identified).
+        root.addView(buttonRow(
+            actionButton("Read Flash Info") { readFlashInfoAction() },
+            actionButton("Dump 256B @ flash base") { dumpFlashStartAction() },
+        ))
 
         logView = TextView(this).apply {
-            textSize = 14f
+            textSize = 13f
+            typeface = android.graphics.Typeface.MONOSPACE
             setTextIsSelectable(true)
         }
         root.addView(ScrollView(this).apply {
@@ -97,7 +121,43 @@ class MainActivity : Activity() {
             )
         })
 
+        setActionsEnabled(false)
+        setStatus(connected = false)
         return root
+    }
+
+    private fun buttonRow(vararg buttons: Button): LinearLayout =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            buttons.forEach { button ->
+                button.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(button)
+            }
+        }
+
+    private fun simpleButton(label: String, onClick: () -> Unit): Button =
+        Button(this).apply {
+            text = label
+            setOnClickListener { onClick() }
+        }
+
+    private fun actionButton(label: String, onClick: () -> Unit): Button =
+        simpleButton(label, onClick).also { actionButtons.add(it) }
+
+    private fun setActionsEnabled(enabled: Boolean) {
+        runOnUiThread { actionButtons.forEach { it.isEnabled = enabled } }
+    }
+
+    private fun setStatus(connected: Boolean) {
+        runOnUiThread {
+            val flash = targetFlashInfo
+            statusView.text = when {
+                !connected -> "Status: disconnected — connect ST-LINK and tap Connect"
+                flash != null -> "Connected: ${flash.profile.name} | ${flash.flashSizeKb}KB flash"
+                connectedDebugId != null -> "Connected: deviceId=0x${connectedDebugId!!.deviceId.toString(16).uppercase().padStart(3, '0')} (no flash profile)"
+                else -> "Connected: probe ready, target not identified"
+            }
+        }
     }
 
     private fun scanProbes() {
@@ -169,6 +229,12 @@ class MainActivity : Activity() {
     }
 
     private fun queryProbeVersion(created: AndroidUsbStlinkTransport) {
+        connectedClient = null
+        connectedVersion = null
+        connectedDebugId = null
+        targetFlashInfo = null
+        setActionsEnabled(false)
+        setStatus(connected = false)
         Thread {
             val client = StlinkProbeClient(created)
             val version = runCatching { client.readVersion() }.getOrElse { error ->
@@ -256,19 +322,87 @@ class MainActivity : Activity() {
                 return@Thread
             }
             appendLogOnUi("READ_CORE_ID OK: $coreId")
-            runCatching { client.readStm32DebugIds() }
-                .onSuccess { debugIds ->
+            val bestDebugId = runCatching { client.readStm32DebugIds() }
+                .map { debugIds ->
                     debugIds.forEach { debugId -> appendLogOnUi("STM32_DBGMCU_IDCODE candidate OK: $debugId") }
-                    val bestDebugId = debugIds.firstOrNull { it.rawIdCode != 0u } ?: debugIds.first()
-                    appendLogOnUi("STM32_DBGMCU_IDCODE selected: $bestDebugId")
+                    val best = debugIds.firstOrNull { it.rawIdCode != 0u } ?: debugIds.first()
+                    appendLogOnUi("STM32_DBGMCU_IDCODE selected: $best")
+                    best
                 }
-                .onFailure { error -> appendLogOnUi("STM32_DBGMCU_IDCODE candidates failed: ${error.message}") }
+                .getOrElse { error ->
+                    appendLogOnUi("STM32_DBGMCU_IDCODE candidates failed: ${error.message}")
+                    null
+                }
 
             runCatching { client.readCpuid() }
                 .onSuccess { cpuid -> appendLogOnUi("SCB_CPUID OK: $cpuid") }
                 .onFailure { error -> appendLogOnUi("SCB_CPUID failed: ${error.message}") }
 
-            appendLogOnUi("Next implementation step: load STM32 flash profile from DBGMCU device ID")
+            if (bestDebugId != null) {
+                val flashInfo = runCatching { client.readTargetFlashInfo(bestDebugId) }.getOrNull()
+                if (flashInfo != null) {
+                    appendLogOnUi("STM32_FLASH_PROFILE matched: ${flashInfo.profile}")
+                    appendLogOnUi("STM32_FLASH_INFO: $flashInfo")
+                    targetFlashInfo = flashInfo
+                } else {
+                    appendLogOnUi(
+                        "STM32_FLASH_PROFILE unknown for deviceId=0x" +
+                            bestDebugId.deviceId.toString(16).uppercase().padStart(3, '0') +
+                            " — add it to Stm32FlashProfiles",
+                    )
+                }
+            }
+
+            connectedClient = client
+            connectedVersion = version
+            connectedDebugId = bestDebugId
+            setActionsEnabled(true)
+            setStatus(connected = true)
+            appendLogOnUi("Target identified. Use action buttons to read flash info or dump memory.")
+        }.start()
+    }
+
+    private fun readFlashInfoAction() = runTargetAction("READ_FLASH_INFO") { client ->
+        val debugId = connectedDebugId
+            ?: run { appendLogOnUi("No target device ID. Reconnect first."); return@runTargetAction }
+        val info = client.readTargetFlashInfo(debugId)
+        if (info != null) {
+            targetFlashInfo = info
+            appendLogOnUi("STM32_FLASH_INFO: $info")
+            setStatus(connected = true)
+        } else {
+            appendLogOnUi("No flash profile for deviceId=0x${debugId.deviceId.toString(16).uppercase().padStart(3, '0')}")
+        }
+    }
+
+    private fun dumpFlashStartAction() = runTargetAction("DUMP_FLASH") { client ->
+        val base = targetFlashInfo?.profile?.flashBaseAddress ?: 0x08000000u
+        val bytes = client.readMemory32(base, 256)
+        appendLogOnUi("MEMORY DUMP 0x${base.toString(16).uppercase()} (${bytes.size} bytes):")
+        bytes.toList().chunked(16).forEachIndexed { row, line ->
+            val rowAddr = base + (row * 16).toUInt()
+            appendLogOnUi("  0x${rowAddr.toString(16).uppercase()}: ${line.toByteArray().toHex()}")
+        }
+    }
+
+    /** Run [block] on a worker thread, serialized via [busy], with a connected client guard. */
+    private fun runTargetAction(name: String, block: (StlinkProbeClient) -> Unit) {
+        val client = connectedClient
+        if (client == null) {
+            appendLog("$name: not connected")
+            return
+        }
+        if (busy) {
+            appendLog("$name: busy, wait for current operation")
+            return
+        }
+        busy = true
+        setActionsEnabled(false)
+        Thread {
+            runCatching { block(client) }
+                .onFailure { error -> appendLogOnUi("$name failed: ${error.message}") }
+            busy = false
+            setActionsEnabled(true)
         }.start()
     }
 
