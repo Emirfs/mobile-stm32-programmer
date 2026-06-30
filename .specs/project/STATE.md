@@ -4,12 +4,13 @@
 - 2026-06-30: User chose direct ST-LINK phone connection over UART bootloader approach.
 - 2026-06-30: Project starts as Android-first; UART backend explicitly excluded from initial scope.
 - 2026-06-30: Open-source ST-LINK tooling can be used for reference/porting after license review.
+- 2026-06-30: GitHub repository created at `https://github.com/Emirfs/mobileestmprogrammer`.
 
 ## Blockers
-- Android SDK/adb not found in PATH on this workstation.
-- Gradle command not found; project currently has Gradle files but no generated wrapper.
+- `adb` is not in PATH on this workstation.
+- System `gradle` command is not in PATH, but cached Gradle 8.14 distribution builds the APK.
 
 ## Next Actions
-- Install/open with Android Studio or add Gradle wrapper.
-- Decide whether ST-LINK backend uses Android-native Kotlin implementation or NDK port of `stlink-org/stlink`.
-- Verify target hardware wiring: SWDIO, SWCLK, GND, VREF, NRST.
+- Add Gradle wrapper to avoid relying on cached Gradle path.
+- Use DBGMCU device ID to load first STM32 flash profile.
+- Implement read/write memory primitives and flash-size detection.
