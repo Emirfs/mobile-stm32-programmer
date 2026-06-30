@@ -78,13 +78,14 @@ data class DebugRead32(
 }
 
 data class Stm32DebugId(
+    val address: UInt,
     val rawIdCode: UInt,
 ) {
     val deviceId: UInt = rawIdCode and 0x0FFFu
     val revisionId: UInt = (rawIdCode shr 16) and 0xFFFFu
 
     override fun toString(): String =
-        "raw=0x${rawIdCode.toString(16).uppercase().padStart(8, '0')} deviceId=0x${deviceId.toString(16).uppercase().padStart(3, '0')} revisionId=0x${revisionId.toString(16).uppercase().padStart(4, '0')}"
+        "addr=0x${address.toString(16).uppercase().padStart(8, '0')} raw=0x${rawIdCode.toString(16).uppercase().padStart(8, '0')} deviceId=0x${deviceId.toString(16).uppercase().padStart(3, '0')} revisionId=0x${revisionId.toString(16).uppercase().padStart(4, '0')}"
 }
 
 

@@ -30,3 +30,4 @@ Android-first mobile STM32 programmer using a directly connected ST-LINK probe o
 - 2026-06-30 device test showed target voltage `3219mV`, then `ENTER_SWD status 0x09`; app now sets SWD clock to 100 kHz before `ENTER_SWD`.
 - 2026-06-30 app now tries connect-under-reset style sequence across SWD speeds 100/50/25/5 kHz: drive NRST low, enter SWD, drive NRST high, then read core ID.
 - 2026-06-30 device test succeeded: ENTER_SWD OK at 100 kHz and READ_IDCODES returned core ID `0x0BB11477`; app now reads DBGMCU_IDCODE and SCB_CPUID.
+- 2026-06-30 device test showed CPUID `0x410CC200` and DBGMCU at `0xE0042000` returned zero; app now probes alternate DBGMCU_IDCODE address `0x40015800` for Cortex-M0/F0-style targets.
