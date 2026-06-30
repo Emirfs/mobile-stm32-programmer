@@ -1,0 +1,216 @@
+package com.mobileestmprogrammer.stlinkcore
+
+class StlinkProbeClient(
+    private val transport: StlinkTransport,
+) {
+    fun readVersion(): StlinkVersion {
+        val response = transport.transact(
+            command = StlinkCommands.singleByte(StlinkCommands.GET_VERSION),
+            responseLength = 6,
+            timeoutMillis = 3000,
+        )
+        if (response.size != 6) {
+            throw StlinkProtocolException("GET_VERSION expected 6 bytes, got ${response.size}: ${response.toHex()}")
+        }
+        return parseV2Version(response)
+    }
+
+    fun readCurrentMode(): StlinkMode {
+        val response = transport.transact(
+            command = StlinkCommands.singleByte(StlinkCommands.GET_CURRENT_MODE),
+            responseLength = 2,
+            timeoutMillis = 3000,
+        )
+        if (response.isEmpty()) {
+            throw StlinkProtocolException("GET_CURRENT_MODE returned empty response")
+        }
+        return StlinkMode(
+            code = response[0].toInt() and 0xFF,
+            raw = response.copyOf(),
+        )
+    }
+
+    fun readTargetVoltage(): TargetVoltage {
+        val response = transport.transact(
+            command = StlinkCommands.singleByte(StlinkCommands.GET_TARGET_VOLTAGE),
+            responseLength = 8,
+            timeoutMillis = 3000,
+        )
+        if (response.size != 8) {
+            throw StlinkProtocolException("GET_TARGET_VOLTAGE expected 8 bytes, got ${response.size}: ${response.toHex()}")
+        }
+        val factor = response.readUInt32Le(0)
+        val reading = response.readUInt32Le(4)
+        val millivolts = if (factor != 0u && reading != 0u) {
+            ((2400L * reading.toLong()) / factor.toLong()).toInt()
+        } else {
+            0
+        }
+        return TargetVoltage(
+            millivolts = millivolts,
+            factor = factor,
+            reading = reading,
+            raw = response.copyOf(),
+        )
+    }
+
+    fun setSwdFrequencyKhz(khz: Int) {
+        val divisor = when (khz) {
+            5 -> 798
+            15 -> 265
+            25 -> 158
+            50 -> 79
+            100 -> 40
+            125 -> 31
+            240 -> 15
+            480 -> 7
+            950 -> 3
+            1200 -> 2
+            1800 -> 1
+            4000 -> 0
+            else -> throw IllegalArgumentException("Unsupported SWD frequency: $khz kHz")
+        }
+        val response = transport.transact(
+            command = StlinkCommands.debugCommand(
+                StlinkCommands.DEBUG_APIV2_SWD_SET_FREQ,
+                divisor and 0xFF,
+                (divisor shr 8) and 0xFF,
+            ),
+            responseLength = 2,
+            timeoutMillis = 3000,
+        )
+        checkStatus("SWD_SET_FREQ_${khz}KHZ", response)
+    }
+
+    fun driveNrstLow() {
+        driveNrst(StlinkCommands.DRIVE_NRST_LOW, "DRIVE_NRST_LOW")
+    }
+
+    fun driveNrstHigh() {
+        driveNrst(StlinkCommands.DRIVE_NRST_HIGH, "DRIVE_NRST_HIGH")
+    }
+
+    private fun driveNrst(value: Int, name: String) {
+        val response = transport.transact(
+            command = StlinkCommands.debugCommand(
+                StlinkCommands.DEBUG_APIV2_DRIVE_NRST,
+                value,
+            ),
+            responseLength = 2,
+            timeoutMillis = 3000,
+        )
+        checkStatus(name, response)
+    }
+
+    fun exitDfuMode() {
+        transport.write(
+            StlinkCommands.command(StlinkCommands.DFU_COMMAND, StlinkCommands.DFU_EXIT),
+            timeoutMillis = 3000,
+        )
+    }
+
+    fun enterSwd(version: StlinkVersion) {
+        require(version.jtagApi != JtagApi.V1) { "JTAG API V1 is not supported by this Android backend yet" }
+        val response = transport.transact(
+            command = StlinkCommands.debugCommand(
+                StlinkCommands.DEBUG_APIV2_ENTER,
+                StlinkCommands.DEBUG_ENTER_SWD,
+            ),
+            responseLength = 2,
+            timeoutMillis = 3000,
+        )
+        checkStatus("ENTER_SWD", response)
+    }
+
+    fun readCoreId(version: StlinkVersion): CoreIdResult {
+        require(version.jtagApi != JtagApi.V1) { "JTAG API V1 is not supported by this Android backend yet" }
+        val response = transport.transact(
+            command = StlinkCommands.debugCommand(StlinkCommands.DEBUG_APIV2_READ_IDCODES),
+            responseLength = 12,
+            timeoutMillis = 3000,
+        )
+        checkStatus("READ_IDCODES", response)
+        val coreId = response.readUInt32Le(offset = 4)
+        return CoreIdResult(coreId = coreId, raw = response.copyOf())
+    }
+
+    fun readDebug32(address: UInt): DebugRead32 {
+        val response = transport.transact(
+            command = StlinkCommands.debugCommand(
+                StlinkCommands.DEBUG_APIV2_READDEBUGREG,
+                (address and 0xFFu).toInt(),
+                ((address shr 8) and 0xFFu).toInt(),
+                ((address shr 16) and 0xFFu).toInt(),
+                ((address shr 24) and 0xFFu).toInt(),
+            ),
+            responseLength = 8,
+            timeoutMillis = 3000,
+        )
+        checkStatus("READDEBUGREG_0x${address.toString(16).uppercase()}", response)
+        return DebugRead32(
+            address = address,
+            value = response.readUInt32Le(offset = 4),
+            raw = response.copyOf(),
+        )
+    }
+
+    fun readStm32DebugId(): Stm32DebugId =
+        Stm32DebugId(readDebug32(DBGMCU_IDCODE_ADDRESS).value)
+
+    fun readCpuid(): DebugRead32 = readDebug32(CPUID_ADDRESS)
+
+    fun enterSwdAndReadCoreId(): Pair<StlinkVersion, CoreIdResult> {
+        val version = readVersion()
+        enterSwd(version)
+        val coreId = readCoreId(version)
+        return version to coreId
+    }
+
+    private fun checkStatus(commandName: String, response: ByteArray) {
+        if (response.isEmpty()) {
+            throw StlinkProtocolException("$commandName returned empty response")
+        }
+        val status = response[0].toInt() and 0xFF
+        if (status != StlinkCommands.DEBUG_ERR_OK) {
+            throw StlinkProtocolException("$commandName status 0x${status.toString(16).uppercase().padStart(2, '0')} response=${response.toHex()}")
+        }
+    }
+
+    private fun ByteArray.readUInt32Le(offset: Int): UInt {
+        require(size >= offset + 4) { "Need 4 bytes at offset $offset, got $size" }
+        return ((this[offset].toUInt() and 0xFFu) or
+            ((this[offset + 1].toUInt() and 0xFFu) shl 8) or
+            ((this[offset + 2].toUInt() and 0xFFu) shl 16) or
+            ((this[offset + 3].toUInt() and 0xFFu) shl 24))
+    }
+
+    private fun parseV2Version(raw: ByteArray): StlinkVersion {
+        val b0 = raw[0].toInt() and 0xFF
+        val b1 = raw[1].toInt() and 0xFF
+        val b2 = raw[2].toInt() and 0xFF
+        val b3 = raw[3].toInt() and 0xFF
+        val b4 = raw[4].toInt() and 0xFF
+        val b5 = raw[5].toInt() and 0xFF
+
+        val stlinkVersion = (b0 and 0xF0) shr 4
+        val jtagVersion = ((b0 and 0x0F) shl 2) or ((b1 and 0xC0) shr 6)
+        val swimVersion = b1 and 0x3F
+        val vendorId = (b3 shl 8) or b2
+        val productId = (b5 shl 8) or b4
+
+        return StlinkVersion(
+            stlinkVersion = stlinkVersion,
+            jtagVersion = jtagVersion,
+            swimVersion = swimVersion,
+            vendorId = vendorId,
+            productId = productId,
+            raw = raw.copyOf(),
+            jtagApi = if (stlinkVersion == 1 && jtagVersion <= 11) JtagApi.V1 else JtagApi.V2,
+        )
+    }
+
+    companion object {
+        private const val DBGMCU_IDCODE_ADDRESS: UInt = 0xE0042000u
+        private const val CPUID_ADDRESS: UInt = 0xE000ED00u
+    }
+}
