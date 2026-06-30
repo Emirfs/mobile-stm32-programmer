@@ -256,9 +256,13 @@ class MainActivity : Activity() {
                 return@Thread
             }
             appendLogOnUi("READ_CORE_ID OK: $coreId")
-            runCatching { client.readStm32DebugId() }
-                .onSuccess { debugId -> appendLogOnUi("STM32_DBGMCU_IDCODE OK: $debugId") }
-                .onFailure { error -> appendLogOnUi("STM32_DBGMCU_IDCODE failed: ${error.message}") }
+            runCatching { client.readStm32DebugIds() }
+                .onSuccess { debugIds ->
+                    debugIds.forEach { debugId -> appendLogOnUi("STM32_DBGMCU_IDCODE candidate OK: $debugId") }
+                    val bestDebugId = debugIds.firstOrNull { it.rawIdCode != 0u } ?: debugIds.first()
+                    appendLogOnUi("STM32_DBGMCU_IDCODE selected: $bestDebugId")
+                }
+                .onFailure { error -> appendLogOnUi("STM32_DBGMCU_IDCODE candidates failed: ${error.message}") }
 
             runCatching { client.readCpuid() }
                 .onSuccess { cpuid -> appendLogOnUi("SCB_CPUID OK: $cpuid") }

@@ -154,8 +154,15 @@ class StlinkProbeClient(
         )
     }
 
-    fun readStm32DebugId(): Stm32DebugId =
-        Stm32DebugId(readDebug32(DBGMCU_IDCODE_ADDRESS).value)
+    fun readStm32DebugIds(): List<Stm32DebugId> =
+        DBGMCU_IDCODE_ADDRESSES.map { address ->
+            Stm32DebugId(address = address, rawIdCode = readDebug32(address).value)
+        }
+
+    fun readBestStm32DebugId(): Stm32DebugId {
+        val candidates = readStm32DebugIds()
+        return candidates.firstOrNull { it.rawIdCode != 0u } ?: candidates.first()
+    }
 
     fun readCpuid(): DebugRead32 = readDebug32(CPUID_ADDRESS)
 
@@ -210,7 +217,10 @@ class StlinkProbeClient(
     }
 
     companion object {
-        private const val DBGMCU_IDCODE_ADDRESS: UInt = 0xE0042000u
+        private val DBGMCU_IDCODE_ADDRESSES: List<UInt> = listOf(
+            0xE0042000u,
+            0x40015800u,
+        )
         private const val CPUID_ADDRESS: UInt = 0xE000ED00u
     }
 }
