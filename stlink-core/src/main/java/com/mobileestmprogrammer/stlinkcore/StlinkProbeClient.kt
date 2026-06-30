@@ -154,6 +154,25 @@ class StlinkProbeClient(
         )
     }
 
+    fun writeDebug32(address: UInt, value: UInt) {
+        val response = transport.transact(
+            command = StlinkCommands.debugCommand(
+                StlinkCommands.DEBUG_APIV2_WRITEDEBUGREG,
+                (address and 0xFFu).toInt(),
+                ((address shr 8) and 0xFFu).toInt(),
+                ((address shr 16) and 0xFFu).toInt(),
+                ((address shr 24) and 0xFFu).toInt(),
+                (value and 0xFFu).toInt(),
+                ((value shr 8) and 0xFFu).toInt(),
+                ((value shr 16) and 0xFFu).toInt(),
+                ((value shr 24) and 0xFFu).toInt(),
+            ),
+            responseLength = 2,
+            timeoutMillis = 3000,
+        )
+        checkStatus("WRITEDEBUGREG_0x${address.toString(16).uppercase()}", response)
+    }
+
     fun readStm32DebugIds(): List<Stm32DebugId> =
         DBGMCU_IDCODE_ADDRESSES.map { address ->
             Stm32DebugId(address = address, rawIdCode = readDebug32(address).value)
@@ -165,6 +184,54 @@ class StlinkProbeClient(
     }
 
     fun readCpuid(): DebugRead32 = readDebug32(CPUID_ADDRESS)
+
+    /** Read the factory flash-size register (low 16 bits = flash size in KB). */
+    fun readFlashSizeKb(profile: Stm32FlashProfile): Int =
+        (readDebug32(profile.flashSizeRegister).value and 0xFFFFu).toInt()
+
+    /** Resolve flash profile from device ID and read its live flash size. */
+    fun readTargetFlashInfo(debugId: Stm32DebugId): TargetFlashInfo? {
+        val profile = Stm32FlashProfiles.forDebugId(debugId) ?: return null
+        return TargetFlashInfo(profile = profile, flashSizeKb = readFlashSizeKb(profile))
+    }
+
+    /**
+     * Read [byteCount] bytes of target memory starting at [address] using 32-bit reads.
+     * Address must be word-aligned; byteCount is rounded up to a multiple of 4.
+     * Large requests are split into [MAX_READ_CHUNK] transfers.
+     */
+    fun readMemory32(address: UInt, byteCount: Int): ByteArray {
+        require(byteCount > 0) { "byteCount must be positive" }
+        require(address % 4u == 0u) { "address 0x${address.toString(16)} must be word-aligned" }
+        val aligned = (byteCount + 3) and 3.inv()
+        val out = ByteArray(aligned)
+        var offset = 0
+        while (offset < aligned) {
+            val chunk = minOf(MAX_READ_CHUNK, aligned - offset)
+            val chunkAddress = address + offset.toUInt()
+            val data = transport.transact(
+                command = StlinkCommands.debugCommand(
+                    StlinkCommands.DEBUG_READMEM_32BIT,
+                    (chunkAddress and 0xFFu).toInt(),
+                    ((chunkAddress shr 8) and 0xFFu).toInt(),
+                    ((chunkAddress shr 16) and 0xFFu).toInt(),
+                    ((chunkAddress shr 24) and 0xFFu).toInt(),
+                    chunk and 0xFF,
+                    (chunk shr 8) and 0xFF,
+                ),
+                responseLength = chunk,
+                timeoutMillis = 3000,
+            )
+            if (data.size != chunk) {
+                throw StlinkProtocolException(
+                    "READMEM_32BIT at 0x${chunkAddress.toString(16).uppercase()} expected $chunk bytes, got ${data.size}",
+                )
+            }
+            data.copyInto(out, offset)
+            offset += chunk
+        }
+        return out
+    }
 
     fun enterSwdAndReadCoreId(): Pair<StlinkVersion, CoreIdResult> {
         val version = readVersion()
@@ -222,5 +289,6 @@ class StlinkProbeClient(
             0x40015800u,
         )
         private const val CPUID_ADDRESS: UInt = 0xE000ED00u
+        private const val MAX_READ_CHUNK: Int = 0x400
     }
 }
