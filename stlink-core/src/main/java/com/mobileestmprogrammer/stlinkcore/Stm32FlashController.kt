@@ -175,6 +175,12 @@ class Stm32FlashController(
     }
 
     fun programOptionBytes(rawOptionBytes: ByteArray) {
+        require(rawOptionBytes.size == FOptionBytes.SIZE_BYTES) {
+            "F option byte payload must be ${FOptionBytes.SIZE_BYTES} bytes"
+        }
+        require((rawOptionBytes[0].toInt() and 0xFF) != 0xCC) {
+            "RDP Level 2 (0xCC) is irreversible and is intentionally blocked"
+        }
         when (profile.family) {
             Stm32Family.F0, Stm32Family.F1, Stm32Family.F3 ->
                 programOptionBytesF(rawOptionBytes.copyOf(), "programOptionBytes")
