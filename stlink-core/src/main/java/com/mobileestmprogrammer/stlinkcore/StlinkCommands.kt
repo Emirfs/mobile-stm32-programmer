@@ -17,10 +17,15 @@ object StlinkCommands {
     const val DEBUG_READMEM_8BIT = 0x0C
     const val DEBUG_WRITEMEM_8BIT = 0x0D
 
+    const val DEBUG_APIV1_RESETSYS = 0x03
     const val DEBUG_APIV2_ENTER = 0x30
     const val DEBUG_APIV2_READ_IDCODES = 0x31
     const val DEBUG_APIV2_WRITEDEBUGREG = 0x35
+    const val DEBUG_APIV2_RESETSYS = 0x32
+    const val DEBUG_APIV2_READREG = 0x33
+    const val DEBUG_APIV2_WRITEREG = 0x34
     const val DEBUG_APIV2_READDEBUGREG = 0x36
+    const val DEBUG_APIV2_GETLASTRWSTATUS = 0x3B
     const val DEBUG_APIV2_SWD_SET_FREQ = 0x43
     const val DEBUG_APIV2_DRIVE_NRST = 0x3C
     const val DRIVE_NRST_LOW = 0x00

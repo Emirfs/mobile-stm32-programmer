@@ -173,6 +173,80 @@ class StlinkProbeClient(
         checkStatus("WRITEDEBUGREG_0x${address.toString(16).uppercase()}", response)
     }
 
+    fun resetSystem(version: StlinkVersion) {
+        val command = if (version.jtagApi == JtagApi.V1) {
+            StlinkCommands.DEBUG_APIV1_RESETSYS
+        } else {
+            StlinkCommands.DEBUG_APIV2_RESETSYS
+        }
+        val response = transport.transact(
+            command = StlinkCommands.debugCommand(command),
+            responseLength = 2,
+            timeoutMillis = 3000,
+        )
+        checkStatus("RESETSYS", response)
+    }
+
+    fun forceDebugHalt() {
+        writeDebug32(
+            DHCSR_ADDRESS,
+            DHCSR_DBGKEY or DHCSR_C_HALT or DHCSR_C_DEBUGEN,
+        )
+    }
+
+    fun runCore() {
+        writeDebug32(DHCSR_ADDRESS, DHCSR_DBGKEY or DHCSR_C_DEBUGEN)
+    }
+
+    fun runFlashLoaderCore() {
+        writeDebug32(DHCSR_ADDRESS, DHCSR_DBGKEY or DHCSR_C_DEBUGEN or DHCSR_C_MASKINTS)
+    }
+
+    fun isCoreHalted(): Boolean =
+        readDebug32(DHCSR_ADDRESS).value and DHCSR_S_HALT != 0u
+
+    fun writeCoreRegister(index: Int, value: UInt) {
+        require(index in 0..31) { "core register index out of range: $index" }
+        val response = transport.transact(
+            command = StlinkCommands.debugCommand(
+                StlinkCommands.DEBUG_APIV2_WRITEREG,
+                index,
+                (value and 0xFFu).toInt(),
+                ((value shr 8) and 0xFFu).toInt(),
+                ((value shr 16) and 0xFFu).toInt(),
+                ((value shr 24) and 0xFFu).toInt(),
+            ),
+            responseLength = 2,
+            timeoutMillis = 3000,
+        )
+        checkStatus("WRITEREG_R$index", response)
+    }
+
+    fun readCoreRegister(index: Int): UInt {
+        require(index in 0..31) { "core register index out of range: $index" }
+        val response = transport.transact(
+            command = StlinkCommands.debugCommand(StlinkCommands.DEBUG_APIV2_READREG, index),
+            responseLength = 8,
+            timeoutMillis = 3000,
+        )
+        checkStatus("READREG_R$index", response)
+        return response.readUInt32Le(offset = 4)
+    }
+
+    fun enableResetVectorCatch() {
+        writeDebug32(DEMCR_ADDRESS, DEMCR_VC_CORERESET)
+    }
+
+    fun disableResetVectorCatch() {
+        writeDebug32(DEMCR_ADDRESS, 0u)
+    }
+
+    fun enableDebugInLowPower(debugId: Stm32DebugId) {
+        val controlAddress = debugId.address + 0x04u
+        val current = readDebug32(controlAddress).value
+        writeDebug32(controlAddress, current or DBGMCU_CR_DBG_LOW_POWER)
+    }
+
     fun readStm32DebugIds(): List<Stm32DebugId> =
         DBGMCU_IDCODE_ADDRESSES.map { address ->
             Stm32DebugId(address = address, rawIdCode = readDebug32(address).value)
@@ -233,11 +307,47 @@ class StlinkProbeClient(
         return out
     }
 
+    fun writeMemory32(address: UInt, bytes: ByteArray) {
+        require(bytes.isNotEmpty()) { "bytes must not be empty" }
+        require(address % 4u == 0u) { "address 0x${address.toString(16)} must be word-aligned" }
+        require(bytes.size % 4 == 0) { "WRITEMEM_32BIT byte count must be a multiple of 4, got ${bytes.size}" }
+        var offset = 0
+        while (offset < bytes.size) {
+            val chunk = minOf(MAX_WRITE_CHUNK, bytes.size - offset)
+            val chunkAddress = address + offset.toUInt()
+            val chunkBytes = bytes.copyOfRange(offset, offset + chunk)
+            transport.write(
+                StlinkCommands.debugCommand(
+                    StlinkCommands.DEBUG_WRITEMEM_32BIT,
+                    (chunkAddress and 0xFFu).toInt(),
+                    ((chunkAddress shr 8) and 0xFFu).toInt(),
+                    ((chunkAddress shr 16) and 0xFFu).toInt(),
+                    ((chunkAddress shr 24) and 0xFFu).toInt(),
+                    chunk and 0xFF,
+                    (chunk shr 8) and 0xFF,
+                ),
+                timeoutMillis = 3000,
+            )
+            transport.write(chunkBytes, timeoutMillis = 3000)
+            checkLastReadWriteStatus("WRITEMEM_32BIT_0x${chunkAddress.toString(16).uppercase()}")
+            offset += chunk
+        }
+    }
+
     fun enterSwdAndReadCoreId(): Pair<StlinkVersion, CoreIdResult> {
         val version = readVersion()
         enterSwd(version)
         val coreId = readCoreId(version)
         return version to coreId
+    }
+
+    private fun checkLastReadWriteStatus(commandName: String) {
+        val response = transport.transact(
+            command = StlinkCommands.debugCommand(StlinkCommands.DEBUG_APIV2_GETLASTRWSTATUS),
+            responseLength = 2,
+            timeoutMillis = 3000,
+        )
+        checkStatus(commandName, response)
     }
 
     private fun checkStatus(commandName: String, response: ByteArray) {
@@ -289,6 +399,16 @@ class StlinkProbeClient(
             0x40015800u,
         )
         private const val CPUID_ADDRESS: UInt = 0xE000ED00u
+        private const val DHCSR_ADDRESS: UInt = 0xE000EDF0u
+        private const val DHCSR_DBGKEY: UInt = 0xA05F0000u
+        private const val DHCSR_C_DEBUGEN: UInt = 0x00000001u
+        private const val DHCSR_C_HALT: UInt = 0x00000002u
+        private const val DHCSR_C_MASKINTS: UInt = 0x00000008u
+        private const val DHCSR_S_HALT: UInt = 0x00020000u
+        private const val DEMCR_ADDRESS: UInt = 0xE000EDFCu
+        private const val DEMCR_VC_CORERESET: UInt = 0x00000001u
+        private const val DBGMCU_CR_DBG_LOW_POWER: UInt = 0x00000007u
         private const val MAX_READ_CHUNK: Int = 0x400
+        private const val MAX_WRITE_CHUNK: Int = 0x400
     }
 }

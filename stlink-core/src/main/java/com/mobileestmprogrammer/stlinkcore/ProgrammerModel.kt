@@ -18,6 +18,8 @@ data class FlashRange(
     init {
         require(bytes.isNotEmpty()) { "Flash range must not be empty" }
     }
+
+    val endAddress: UInt get() = address + bytes.size.toUInt()
 }
 
 data class ProgramResult(
