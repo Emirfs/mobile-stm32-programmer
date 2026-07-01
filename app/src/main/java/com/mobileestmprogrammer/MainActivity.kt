@@ -1,6 +1,7 @@
 package com.mobileestmprogrammer
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -17,6 +18,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -25,6 +27,7 @@ import android.provider.OpenableColumns
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -32,8 +35,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.zip.CRC32
+import com.mobileestmprogrammer.stlinkcore.FOptionBytes
 import com.mobileestmprogrammer.stlinkcore.FirmwareImage
 import com.mobileestmprogrammer.stlinkcore.ProbeDescriptor
+import com.mobileestmprogrammer.stlinkcore.ReadProtectionLevel
 import com.mobileestmprogrammer.stlinkcore.StlinkProbeClient
 import com.mobileestmprogrammer.stlinkcore.StlinkVersion
 import com.mobileestmprogrammer.stlinkcore.Stm32FlashController
@@ -162,6 +167,11 @@ class MainActivity : Activity() {
             actionButton("Erase Page 0") { erasePage0Action() },
             actionButton("Mass Erase / RDP Recover") { massEraseAction() },
         ))
+        root.addView(buttonRow(
+            actionButton("Set RDP L0") { confirmSetRdp(ReadProtectionLevel.LEVEL0) },
+            actionButton("Set RDP L1") { confirmSetRdp(ReadProtectionLevel.LEVEL1) },
+            actionButton("Set OB Hex") { showOptionBytesDialog() },
+        ))
 
         root.addView(sectionTitle("Event log"))
 
@@ -250,6 +260,39 @@ class MainActivity : Activity() {
             if (cursor.moveToFirst()) cursor.getString(0) else null
         }
 
+
+    private fun confirmSetRdp(level: ReadProtectionLevel) {
+        val destructive = if (level == ReadProtectionLevel.LEVEL0) {
+            "Lowering RDP to Level 0 can trigger target mass erase. Reconnect after option-byte reload."
+        } else {
+            "RDP Level 1 locks external flash reads. Clearing it later requires destructive recovery/mass erase."
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Set $level?")
+            .setMessage("$destructive\n\nContinue?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Set") { _, _ -> setReadProtectionAction(level) }
+            .show()
+    }
+
+    private fun showOptionBytesDialog() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+            setSingleLine(false)
+            minLines = 2
+            setText(FOptionBytes.defaultLevel0().toHex())
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Set raw F option bytes")
+            .setMessage(
+                "Enter exactly 16 bytes as hex. Applies to F0/F1/F3 option bytes at 0x1FFFF800. " +
+                    "RDP Level 2 (0xCC) is blocked. Wrong bytes can lock/debug-protect target.",
+            )
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Program") { _, _ -> programOptionBytesAction(input.text.toString()) }
+            .show()
+    }
     private fun setActionsEnabled(enabled: Boolean) {
         runOnUiThread { actionButtons.forEach { it.isEnabled = enabled } }
     }
@@ -583,6 +626,21 @@ class MainActivity : Activity() {
         }
         flash.recoverReadProtectionLevel1()
         appendLogOnUi("RDP Level 0 option-byte reload requested. Reconnect target, then run Options.")
+    }
+
+    private fun setReadProtectionAction(level: ReadProtectionLevel) = runTargetAction("SET_RDP_$level") { client ->
+        val flash = flashController(client) ?: return@runTargetAction
+        appendLogOnUi("Setting RDP to $level via option bytes ...")
+        flash.setReadProtectionLevel(level)
+        appendLogOnUi("RDP $level option-byte reload requested. Reconnect target, then run Options.")
+    }
+
+    private fun programOptionBytesAction(hexText: String) = runTargetAction("PROGRAM_OPTION_BYTES") { client ->
+        val flash = flashController(client) ?: return@runTargetAction
+        val payload = FOptionBytes.parseHexBytes(hexText)
+        appendLogOnUi("Programming raw option bytes: ${payload.toHex()}")
+        flash.programOptionBytes(payload)
+        appendLogOnUi("Option-byte reload requested. Reconnect target, then run Options.")
     }
 
     private fun programFirmwareAction() = runTargetAction("PROGRAM_FIRMWARE") { client ->
