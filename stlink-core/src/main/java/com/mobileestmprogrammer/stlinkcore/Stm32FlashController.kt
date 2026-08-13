@@ -130,20 +130,46 @@ class Stm32FlashController(
     fun readFlash(address: UInt, byteCount: Int): ByteArray =
         client.readMemory32(address, byteCount)
 
-    fun program(image: FirmwareImage, eraseTouchedPages: Boolean = true, verify: Boolean = true): ProgramResult {
-        image.requireFitsInFlash(profile, flashSizeBytes)
+    fun planProgram(image: FirmwareImage): FlashProgrammingPlan =
+        FlashProgrammingPlan.forImage(image, profile, flashSizeBytes)
+
+    fun program(
+        image: FirmwareImage,
+        eraseTouchedPages: Boolean = true,
+        verify: Boolean = true,
+        progress: ((ProgramProgress) -> Unit)? = null,
+    ): ProgramResult {
+        val plan = planProgram(image)
         if (eraseTouchedPages) {
-            eraseTouchedRanges(image)
+            eraseTouchedRanges(plan, progress)
         }
         var written = 0
-        image.ranges.forEach { range ->
+        image.ranges.forEachIndexed { index, range ->
             programRange(range)
             written += range.bytes.size
+            progress?.invoke(
+                ProgramProgress(
+                    step = ProgramProgressStep.WRITE,
+                    address = range.address,
+                    byteCount = range.bytes.size,
+                    completed = index + 1,
+                    total = image.ranges.size,
+                ),
+            )
             if (verify) {
                 val actual = client.readMemory32(range.address, range.bytes.size).copyOf(range.bytes.size)
                 if (!actual.contentEquals(range.bytes)) {
                     throw StlinkProtocolException("verify failed at 0x${range.address.toString(16).uppercase()}: expected ${range.bytes.toHex()} got ${actual.toHex()}")
                 }
+                progress?.invoke(
+                    ProgramProgress(
+                        step = ProgramProgressStep.VERIFY,
+                        address = range.address,
+                        byteCount = range.bytes.size,
+                        completed = index + 1,
+                        total = image.ranges.size,
+                    ),
+                )
             }
         }
         return ProgramResult(bytesWritten = written, verified = verify)
@@ -197,27 +223,21 @@ class Stm32FlashController(
     }
 
 
-    private fun eraseTouchedRanges(image: FirmwareImage) {
-        val erased = mutableSetOf<UInt>()
-        image.ranges.forEach { range ->
-            when (profile.family) {
-                Stm32Family.F4, Stm32Family.F7 -> {
-                    var address = sectorStartS(range.address)
-                    while (address < range.endAddress) {
-                        if (erased.add(address)) erasePage(address)
-                        address = nextSectorStartS(address)
-                    }
-                }
-                else -> {
-                    val pageSize = profile.pageSizeBytes
-                        ?: throw StlinkProtocolException("${profile.family} programming requires erase geometry")
-                    var address = alignDown(range.address, pageSize.toUInt())
-                    while (address < range.endAddress) {
-                        if (erased.add(address)) erasePage(address)
-                        address += pageSize.toUInt()
-                    }
-                }
-            }
+    private fun eraseTouchedRanges(
+        plan: FlashProgrammingPlan,
+        progress: ((ProgramProgress) -> Unit)?,
+    ) {
+        plan.eraseUnits.forEachIndexed { index, unit ->
+            erasePage(unit.address)
+            progress?.invoke(
+                ProgramProgress(
+                    step = ProgramProgressStep.ERASE,
+                    address = unit.address,
+                    byteCount = unit.sizeBytes,
+                    completed = index + 1,
+                    total = plan.eraseUnits.size,
+                ),
+            )
         }
     }
 
