@@ -9,4 +9,7 @@ local.properties
 .cxx/
 
 .kotlin/
-*.apk
+*.apkdesktop.ini
+Thumbs.db
+.tmp.driveupload/
+.tmp.drivedownload/
