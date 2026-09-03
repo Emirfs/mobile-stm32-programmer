@@ -13,3 +13,5 @@ local.properties
 Thumbs.db
 .tmp.driveupload/
 .tmp.drivedownload/
+*.apk
+*.aab
