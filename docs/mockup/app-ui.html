@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mobile STM32 Programmer - UI mockup</title>
+<!-- Static mockup of the screen built in app/src/main/java/.../MainActivity.kt (same colours, cards and buttons).
+     Screenshot: msedge --headless=new --window-size=440,1400 --screenshot=docs/images/app-ui-mockup.png file:///.../app-ui.html -->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: rgb(239,243,248); font-family: "Segoe UI", Roboto, Arial, sans-serif; }
+  .phone { width: 100%; max-width: 440px; margin: 0 auto; padding: 10px 12px 14px; }
+  .header { background: rgb(0,96,160); color: #fff; border-radius: 16px; padding: 14px 16px; margin-bottom: 10px; }
+  .header h1 { margin: 0; font-size: 20px; }
+  .header p { margin: 4px 0 0; font-size: 12.5px; color: rgb(220,238,255); }
+  .card { background: #fff; border: 1px solid rgb(214,224,234); border-radius: 16px; padding: 12px 14px; margin-bottom: 10px; }
+  .card h2 { margin: 0 0 3px; font-size: 15px; color: rgb(0,96,160); }
+  .desc, .help { font-size: 12px; color: rgb(92,105,120); margin: 0 0 6px; }
+  .help { margin: 6px 0 0; }
+  .status { font-weight: 700; font-size: 13.5px; color: rgb(28,36,46); line-height: 1.35; }
+  .now { font-size: 12.5px; color: rgb(92,105,120); margin-top: 6px; }
+  .row { display: flex; gap: 6px; margin-top: 5px; }
+  .btn { flex: 1; text-align: center; font-size: 12.5px; font-weight: 600; padding: 9px 4px; border-radius: 10px;
+         border: 1px solid rgb(0,96,160); background: rgb(244,249,253); color: rgb(0,96,160); }
+  .primary { background: rgb(0,96,160); color: #fff; }
+  .danger { background: rgb(255,242,232); color: rgb(190,55,35); border-color: rgb(190,55,35); }
+  .fw { font-size: 12.5px; color: rgb(28,36,46); margin-bottom: 6px; line-height: 1.35; }
+  .input { display: flex; align-items: center; font-size: 13px; font-weight: 700; color: rgb(28,36,46); }
+  .input span { flex: .35; } .input div { flex: .65; border-bottom: 2px solid rgb(0,96,160); padding: 4px 2px; font-weight: 400; font-family: Consolas, monospace; }
+  .loghead { display: flex; justify-content: space-between; align-items: baseline; margin: 4px 2px; }
+  .loghead b { font-size: 15px; color: rgb(28,36,46); } .loghead span { font-size: 12px; color: rgb(92,105,120); }
+  .log { background: rgb(14,19,26); border: 1px solid rgb(48,60,74); border-radius: 14px; padding: 10px 12px;
+         font-family: Consolas, "Courier New", monospace; font-size: 11.3px; line-height: 1.45; color: rgb(225,232,238); }
+  .ok { color: rgb(95,225,135); } .warn { color: rgb(255,190,80); } .info { color: rgb(215,224,232); }
+  .note { text-align: center; font-size: 11px; color: rgb(92,105,120); margin-top: 8px; }
+</style>
+</head>
+<body>
+<div class="phone">
+  <div class="header"><h1>STM32CubeProgrammer Mobile</h1><p>Android USB Host &nbsp;•&nbsp; ST-LINK &nbsp;•&nbsp; SWD</p></div>
+
+  <div class="card">
+    <h2>Connection state</h2>
+    <p class="desc">Live status: ST-LINK, target MCU, flash and the running operation.</p>
+    <div class="status">ST-LINK/V2 (0483:3748) connected • SWD 100 kHz • VREF 3219 mV<br>Target: STM32F05x/F030x8 (0x440) • Cortex-M0 • 64 KB flash</div>
+    <div class="now">Now: Program + Verify — page 12/24</div>
+    <p class="help">Flow: 1) Scan ST-LINK 2) Connect SWD 3) Load ELF/HEX/SREC/BIN 4) Program + Verify</p>
+  </div>
+
+  <div class="card">
+    <h2>Connection</h2>
+    <p class="desc">Scan finds the ST-LINK on USB. Connect asks for USB permission, leaves DFU mode, measures VREF and attaches over SWD.</p>
+    <div class="row"><div class="btn">Scan ST-LINK</div><div class="btn primary">Connect SWD</div><div class="btn">Clear Log</div></div>
+    <p class="help">Wiring: VREF/3V3, GND, SWDIO, SWCLK; NRST recommended.</p>
+  </div>
+
+  <div class="card">
+    <h2>Target tools</h2>
+    <p class="desc">Read the ID, read a memory window, inspect option bytes / RDP state.</p>
+    <div class="row"><div class="btn">Read Info</div><div class="btn">Dump 256 B</div><div class="btn">Read 4 KB</div></div>
+    <div class="row"><div class="btn">Option Bytes</div><div class="btn">FLASH Regs</div><div class="btn">RDP Recover</div></div>
+    <div class="row"><div class="btn">Reset MCU</div><div class="btn">Halt Core</div><div class="btn">Run Core</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Erasing &amp; Programming</h2>
+    <p class="desc">ELF/HEX/SREC files carry their own addresses. For BIN pick the base address, confirm the erase plan, then verify.</p>
+    <div class="fw">firmware.hex • 24 312 B • CRC32 0x5E1A90C3<br>0x08000000–0x08005EF7 • erase plan: 24 pages</div>
+    <div class="input"><span>BIN base</span><div>0x08000000</div></div>
+    <div class="row"><div class="btn">Open ELF/HEX/SREC/BIN</div><div class="btn primary">Program + Verify</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Danger zone</h2>
+    <p class="desc">Destructive operations. Mass erase and RDP/option-byte changes may reset the target or change access.</p>
+    <div class="row"><div class="btn danger">Erase First Page</div><div class="btn danger">Mass Erase / RDP Recover</div></div>
+    <div class="row"><div class="btn danger">Set RDP L0</div><div class="btn danger">Set RDP L1</div><div class="btn danger">Set OB Hex</div></div>
+  </div>
+
+  <div class="loghead"><b>Log Console</b><span>auto-scroll</span></div>
+  <div class="log">
+    <div class="info">12:01:03 INFO  GET_VERSION ST-LINK/V2 JTAG=45 SWIM=7</div>
+    <div class="info">12:01:03 INFO  mode DFU(0x00) -> DFU_EXIT</div>
+    <div class="info">12:01:03 INFO  target voltage 3219mV</div>
+    <div class="ok">12:01:04 OK    ENTER_SWD OK at 100 kHz (connect under reset)</div>
+    <div class="info">12:01:04 INFO  core ID 0x0BB11477 • CPUID 0x410CC200</div>
+    <div class="info">12:01:04 INFO  DBGMCU 0x40015800 deviceId 0x440</div>
+    <div class="ok">12:01:04 OK    STM32_FLASH_PROFILE matched STM32F05x/F030x8</div>
+    <div class="warn">12:01:20 WARN  program will erase 24 pages</div>
+    <div class="info">12:01:22 INFO  program 0x08003000 page 12/24</div>
+  </div>
+  <div class="note">Illustrative mockup of the in-app screen (values from a real F0 test log)</div>
+</div>
+</body>
+</html>
