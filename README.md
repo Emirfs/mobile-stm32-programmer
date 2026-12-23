@@ -80,6 +80,12 @@ Recognised ST-LINK USB PIDs: `0x3744, 0x3748, 0x374B, 0x374E, 0x374F, 0x3752, 0x
 
 The phone needs USB OTG support; the ST-LINK is powered from the phone.
 
+## Install
+
+Download the APK from [Releases](https://github.com/Emirfs/mobile-stm32-programmer/releases) and open it on
+the phone (Android 8.0 or newer; allow installs from your browser or file manager when asked). It is an early
+pre-release: read [Status and roadmap](#status-and-roadmap) before you flash a board you care about.
+
 ## Build
 
 Requirements: JDK 17 and the Android SDK (platform 35, build-tools 35). Point `local.properties`
